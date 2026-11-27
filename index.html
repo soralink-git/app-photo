@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NoorCut Studio</title>
+    <meta
+      name="description"
+      content="All-in-One AI Background Remover, Bulk Cutout & Creative Photo Studio with 100% On-Device Neural Alpha Matting, DSLR Bokeh, Text Behind Subject, and ZIP Batch Export."
+    />
+    <meta property="og:title" content="NoorCut Studio" />
+    <meta
+      property="og:description"
+      content="All-in-One AI Background Remover, Bulk Cutout & Creative Photo Studio with 100% On-Device Neural Alpha Matting, DSLR Bokeh, Text Behind Subject, and ZIP Batch Export."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Crect width='36' height='36' rx='9' fill='%231E293B'/%3E%3Cpath d='M9 11h10l-4 7h12L17 25h-8V11z' fill='%230D9488'/%3E%3Ccircle cx='25' cy='12' r='3' fill='%23FFFFFF'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Anton&family=Cairo:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Readex+Pro:wght@500;600;700&family=Tajawal:wght@400;500;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          if (
+            !window.crossOriginIsolated &&
+            window.self === window.top &&
+            window.isSecureContext &&
+            'serviceWorker' in navigator &&
+            !sessionStorage.getItem('coi_reloaded')
+          ) {
+            navigator.serviceWorker
+              .register('./coi-serviceworker.js')
+              .then(function (reg) {
+                if (reg.active && !window.crossOriginIsolated) {
+                  sessionStorage.setItem('coi_reloaded', '1');
+                  window.location.reload();
+                }
+              })
+              .catch(function () {});
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F9FAFB] text-[#111827] antialiased selection:bg-[#0D9488]/15 selection:text-[#0D9488]">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "NoorCut Studio",
+  "description": "All-in-One AI Background Remover, Bulk Cutout & Creative Photo Studio with 100% On-Device Neural Alpha Matting, DSLR Bokeh, Text Behind Subject, and ZIP Batch Export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
