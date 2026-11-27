@@ -110,7 +110,12 @@ export interface BatchItem {
   status: 'queued' | 'processing' | 'done' | 'error';
   progress: number;
   errorMessage?: string;
-  cutout?: CutoutResult;
+  cutout?: StoredCutout;
   previewUrl?: string;
   engineUsed?: AIEngineId;
+}
+
+/** Compressed batch result; full-size canvases are decoded only when needed. */
+export interface StoredCutout extends Omit<CutoutResult, "originalCanvas" | "maskCanvas"> {
+  maskBlob: Blob;
 }

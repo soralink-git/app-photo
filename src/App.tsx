@@ -53,6 +53,18 @@ const MainWorkspace: React.FC = () => {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'warn' } | null>(null);
 
+  const batchUrlsRef = useRef(new Set<string>());
+  useEffect(() => {
+    const current = new Set(batchItems.map(item => item.originalUrl));
+    for (const url of batchUrlsRef.current) {
+      if (!current.has(url)) URL.revokeObjectURL(url);
+    }
+    batchUrlsRef.current = current;
+  }, [batchItems]);
+  useEffect(() => () => {
+    for (const url of batchUrlsRef.current) URL.revokeObjectURL(url);
+  }, []);
+
   const heroInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = useCallback((text: string, type: 'success' | 'warn' = 'success') => {
@@ -91,10 +103,11 @@ const MainWorkspace: React.FC = () => {
   );
 
   const enqueueBatchFiles = useCallback((files: File[]) => {
+    const availableSlots = Math.max(0, BRAND_CONFIG.maxBatchFiles - batchItems.length);
     const newItems: BatchItem[] = files
-      .slice(0, BRAND_CONFIG.maxBatchFiles)
+      .slice(0, availableSlots)
       .map((file, idx) => ({
-        id: `batch_${Date.now()}_${idx}`,
+        id: crypto.randomUUID(),
         file,
         name: file.name,
         originalUrl: URL.createObjectURL(file),
@@ -102,7 +115,7 @@ const MainWorkspace: React.FC = () => {
         progress: 0,
       }));
     setBatchItems((prev) => [...prev, ...newItems].slice(0, BRAND_CONFIG.maxBatchFiles));
-  }, []);
+  }, [batchItems.length]);
 
   const handleIncomingFiles = useCallback(
     (fileList: FileList | File[]) => {
@@ -227,20 +240,22 @@ const MainWorkspace: React.FC = () => {
       <AdBannerSlot slotId={BRAND_CONFIG.monetization.slots.topBanner} position="top" />
 
       <main className="flex-1">
-        {mode === 'batch' ? (
+        <div hidden={mode !== 'batch'}>
           <BatchStudio
             items={batchItems}
             setItems={setBatchItems}
             engine={engine}
             onAddFiles={handleIncomingFiles}
-            onEditInStudio={(selectedCutout, name) => {
+            onEditInStudio={(selectedCutout, name, file) => {
+              setCurrentBlob(file);
               setCutout(selectedCutout);
               setCurrentFileName(name);
               setMode('single');
             }}
             onNotify={(msg) => showToast(msg, 'success')}
           />
-        ) : isProcessing ? (
+        </div>
+        {mode === 'batch' ? null : isProcessing ? (
           /* Sleek Real-Time AI Download & Inference Progress Card */
           <section className="max-w-xl mx-auto px-4 py-14">
             <div className="bg-white rounded-3xl border border-[#E5E7EB] p-8 shadow-floating text-center space-y-5">

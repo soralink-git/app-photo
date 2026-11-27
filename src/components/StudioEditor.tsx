@@ -42,6 +42,7 @@ import {
   renderStudioComposition,
   STUDIO_FONTS,
 } from '../utils/canvasCompositor';
+import { extractAlpha, restoreAlpha, appendMaskSnapshot } from '../utils/maskHistory';
 import { BeforeAfterSlider } from './BeforeAfterSlider';
 
 type InspectorTab = 'background' | 'text' | 'effects' | 'brush' | 'adjust' | 'export';
@@ -147,9 +148,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
   const [state, setState] = useState<StudioState>(() => createDefaultStudioState());
 
   // Editable Alpha Mask & Undo/Redo History
-  const workingMaskRef = useRef<HTMLCanvasElement>(cloneCanvas(cutout.maskCanvas));
-  const initialMaskRef = useRef<HTMLCanvasElement>(cloneCanvas(cutout.maskCanvas));
-  const historyRef = useRef<ImageData[]>([]);
+  const workingMaskRef = useRef<HTMLCanvasElement | null>(null);
+  const historyRef = useRef<Uint8ClampedArray[]>([]);
   const historyIndexRef = useRef<number>(-1);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -188,11 +188,10 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
   // Reset masks when a brand new cutout arrives
   useEffect(() => {
     workingMaskRef.current = cloneCanvas(cutout.maskCanvas);
-    initialMaskRef.current = cloneCanvas(cutout.maskCanvas);
     const snap = workingMaskRef.current
       .getContext('2d', { willReadFrequently: true })!
       .getImageData(0, 0, cutout.width, cutout.height);
-    historyRef.current = [snap];
+    historyRef.current = [extractAlpha(snap.data)];
     historyIndexRef.current = 0;
     setCanUndo(false);
     setCanRedo(false);
@@ -203,12 +202,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
 
   const pushMaskHistory = useCallback(() => {
     const mask = workingMaskRef.current;
+    if (!mask) return;
     const snap = mask
       .getContext('2d', { willReadFrequently: true })!
       .getImageData(0, 0, mask.width, mask.height);
-    const nextStack = historyRef.current.slice(0, historyIndexRef.current + 1);
-    nextStack.push(snap);
-    if (nextStack.length > 20) nextStack.shift();
+    const nextStack = appendMaskSnapshot(historyRef.current, historyIndexRef.current, extractAlpha(snap.data));
     historyRef.current = nextStack;
     historyIndexRef.current = nextStack.length - 1;
     setCanUndo(historyIndexRef.current > 0);
@@ -219,7 +217,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     if (historyIndexRef.current <= 0) return;
     historyIndexRef.current -= 1;
     const snap = historyRef.current[historyIndexRef.current];
-    workingMaskRef.current.getContext('2d')!.putImageData(snap, 0, 0);
+    const mask = workingMaskRef.current!;
+    const ctx = mask.getContext('2d')!;
+    const image = ctx.createImageData(mask.width, mask.height);
+    restoreAlpha(snap, image.data);
+    ctx.putImageData(image, 0, 0);
     setCanUndo(historyIndexRef.current > 0);
     setCanRedo(historyIndexRef.current < historyRef.current.length - 1);
     setMaskVersion((v) => v + 1);
@@ -229,7 +231,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     if (historyIndexRef.current >= historyRef.current.length - 1) return;
     historyIndexRef.current += 1;
     const snap = historyRef.current[historyIndexRef.current];
-    workingMaskRef.current.getContext('2d')!.putImageData(snap, 0, 0);
+    const mask = workingMaskRef.current!;
+    const ctx = mask.getContext('2d')!;
+    const image = ctx.createImageData(mask.width, mask.height);
+    restoreAlpha(snap, image.data);
+    ctx.putImageData(image, 0, 0);
     setCanUndo(historyIndexRef.current > 0);
     setCanRedo(historyIndexRef.current < historyRef.current.length - 1);
     setMaskVersion((v) => v + 1);
@@ -264,7 +270,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     const { subjectRect } = renderStudioComposition(
       canvas,
       cutout.originalCanvas,
-      workingMaskRef.current,
+      workingMaskRef.current!,
       state,
       previewScale
     );
@@ -280,7 +286,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     renderStudioComposition(
       afterCanvas,
       cutout.originalCanvas,
-      workingMaskRef.current,
+      workingMaskRef.current!,
       { ...state, aspectPreset: 'original' },
       previewScale
     );
@@ -296,7 +302,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
       try {
         const blob = await exportStudioToBlob(
           cutout.originalCanvas,
-          workingMaskRef.current,
+          workingMaskRef.current!,
           state
         );
         if (!cancelled) setEstimatedSize(formatBytes(blob.size));
@@ -320,11 +326,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     const sr = subjectRectRef.current;
     if (sr.w <= 0 || sr.h <= 0) return;
 
-    const mx = ((cx - sr.x) / sr.w) * workingMaskRef.current.width;
-    const my = ((cy - sr.y) / sr.h) * workingMaskRef.current.height;
-    const radius = (brush.size / 2) * (workingMaskRef.current.width / sr.w);
+    const mx = ((cx - sr.x) / sr.w) * workingMaskRef.current!.width;
+    const my = ((cy - sr.y) / sr.h) * workingMaskRef.current!.height;
+    const radius = (brush.size / 2) * (workingMaskRef.current!.width / sr.w);
 
-    const ctx = workingMaskRef.current.getContext('2d')!;
+    const ctx = workingMaskRef.current!.getContext('2d')!;
     const drawDab = (x: number, y: number) => {
       ctx.save();
       ctx.globalCompositeOperation = brush.mode === 'erase' ? 'destination-out' : 'source-over';
@@ -469,7 +475,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
   };
 
   const handleDownload = async () => {
-    const blob = await exportStudioToBlob(cutout.originalCanvas, workingMaskRef.current, state);
+    const blob = await exportStudioToBlob(cutout.originalCanvas, workingMaskRef.current!, state);
     const ext =
       state.exportFormat === 'image/png'
         ? 'png'
@@ -489,7 +495,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     try {
       const blob = await exportStudioToBlob(
         cutout.originalCanvas,
-        workingMaskRef.current,
+        workingMaskRef.current!,
         state,
         'image/png',
         1
@@ -1342,7 +1348,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    workingMaskRef.current = cloneCanvas(initialMaskRef.current);
+                    workingMaskRef.current = cloneCanvas(cutout.maskCanvas);
                     pushMaskHistory();
                     setMaskVersion((v) => v + 1);
                   }}

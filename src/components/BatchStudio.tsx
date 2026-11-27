@@ -26,6 +26,7 @@ import {
   exportStudioToBlob,
   renderStudioComposition,
 } from '../utils/canvasCompositor';
+import { storeCutout, restoreCutout } from '../utils/batchStorage';
 import { removeBackgroundWithAI } from '../services/aiBgEngine';
 
 interface BatchStudioProps {
@@ -33,7 +34,7 @@ interface BatchStudioProps {
   setItems: React.Dispatch<React.SetStateAction<BatchItem[]>>;
   engine: AIEngineId;
   onAddFiles: (files: FileList | File[]) => void;
-  onEditInStudio: (cutout: CutoutResult, name: string) => void;
+  onEditInStudio: (cutout: CutoutResult, name: string, file: File) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -55,6 +56,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
   const [watermarkText, setWatermarkText] = useState('');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('image/png');
 
+  const queueRunningRef = useRef(false);
   const [isProcessingQueue, setIsProcessingQueue] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
 
@@ -84,7 +86,8 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
 
   // Sequential queue processor to protect browser RAM across 50+ photos
   const startBatchQueue = async () => {
-    if (isProcessingQueue) return;
+    if (queueRunningRef.current) return;
+    queueRunningRef.current = true;
     setIsProcessingQueue(true);
 
     try {
@@ -108,6 +111,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
           });
 
           const previewUrl = generateThumbnailUrl(result);
+          const stored = await storeCutout(result);
           setItems((prev) =>
             prev.map((x) =>
               x.id === item.id
@@ -115,7 +119,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
                     ...x,
                     status: 'done',
                     progress: 100,
-                    cutout: result,
+                    cutout: stored,
                     previewUrl,
                     engineUsed: result.engineUsed,
                   }
@@ -137,16 +141,18 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
         }
       }
     } finally {
+      queueRunningRef.current = false;
       setIsProcessingQueue(false);
     }
   };
 
   const handleDownloadSingle = async (item: BatchItem) => {
     if (!item.cutout) return;
+    const result = await restoreCutout(item);
     const st = buildGlobalStudioState();
     const blob = await exportStudioToBlob(
-      item.cutout.originalCanvas,
-      item.cutout.maskCanvas,
+      result.originalCanvas,
+      result.maskCanvas,
       st,
       exportFormat,
       0.92
@@ -176,9 +182,10 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
 
       for (let i = 0; i < doneItems.length; i++) {
         const item = doneItems[i];
+        const result = await restoreCutout(item);
         const blob = await exportStudioToBlob(
-          item.cutout!.originalCanvas,
-          item.cutout!.maskCanvas,
+          result.originalCanvas,
+          result.maskCanvas,
           st,
           exportFormat,
           0.92
@@ -488,7 +495,14 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onEditInStudio(item.cutout!, item.name)}
+                      onClick={async () => {
+                        try {
+                          const result = await restoreCutout(item);
+                          onEditInStudio(result, item.name, item.file);
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : t.toasts.invalidFile);
+                        }
+                      }}
                       className="py-1.5 px-2 rounded-xl border border-[#E5E7EB] hover:border-[#0D9488] text-[11px] font-bold text-[#374151] flex items-center justify-center gap-1"
                     >
                       <Edit3 className="w-3 h-3 text-[#0D9488]" />
