@@ -1,3 +1,4 @@
+import { currentImageDimensionLimit } from '../utils/deviceLimits';
 import { AIEngineId, CutoutResult, EngineProgressEvent } from '../types/studio';
 
 // Native browser dynamic ESM loader — strictly bypasses Vite/Rollup static bundling & minification
@@ -356,13 +357,17 @@ async function runEngineCloud(
 /**
  * Unified Public Entrypoint with Automatic Seamless Fallback
  */
-export async function removeBackgroundWithAI(
+async function runBackgroundRemoval(
   imageBlob: Blob,
   preferredEngine: AIEngineId,
-  onProgress?: (ev: EngineProgressEvent) => void
+  onProgress?: (ev: EngineProgressEvent) => void,
+  options: { allowCloud?: boolean } = {}
 ): Promise<CutoutResult> {
+  if (preferredEngine === 'cloud' && !options.allowCloud) throw new Error('Cloud processing requires explicit permission');
   const startTime = performance.now();
-  const originalCanvas = await loadBlobToCanvas(imageBlob, 4096);
+  const originalCanvas = await loadBlobToCanvas(imageBlob, currentImageDimensionLimit());
+  // Pass the resized image to the model as well as the compositor.
+  const modelBlob = await new Promise<Blob>((resolve, reject) => originalCanvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Image encoding failed')), 'image/png'));
 
   let maskCanvas: HTMLCanvasElement;
   let engineUsed: AIEngineId = preferredEngine;
@@ -371,11 +376,11 @@ export async function removeBackgroundWithAI(
 
   try {
     if (preferredEngine === 'rmbg') {
-      maskCanvas = await runEngineRMBG(imageBlob, originalCanvas, onProgress);
+      maskCanvas = await runEngineRMBG(modelBlob, originalCanvas, onProgress);
     } else if (preferredEngine === 'imgly') {
-      maskCanvas = await runEngineImgly(imageBlob, originalCanvas, onProgress);
+      maskCanvas = await runEngineImgly(modelBlob, originalCanvas, onProgress);
     } else {
-      maskCanvas = await runEngineCloud(imageBlob, originalCanvas, onProgress);
+      maskCanvas = await runEngineCloud(modelBlob, originalCanvas, onProgress);
     }
   } catch (err: any) {
     fallbackFrom = preferredEngine;
@@ -388,10 +393,10 @@ export async function removeBackgroundWithAI(
 
     if (preferredEngine !== 'rmbg') {
       engineUsed = 'rmbg';
-      maskCanvas = await runEngineRMBG(imageBlob, originalCanvas, onProgress);
+      maskCanvas = await runEngineRMBG(modelBlob, originalCanvas, onProgress);
     } else {
       engineUsed = 'imgly';
-      maskCanvas = await runEngineImgly(imageBlob, originalCanvas, onProgress);
+      maskCanvas = await runEngineImgly(modelBlob, originalCanvas, onProgress);
     }
   }
 
@@ -409,4 +414,12 @@ export async function removeBackgroundWithAI(
 
 export function isLocalModelCachedInSession(): boolean {
   return Boolean(rmbgModel && rmbgProcessor && rmbgModelIdLoaded);
+}
+
+// Single and batch work share one inference queue to avoid model initialization races.
+let inferenceTail: Promise<unknown> = Promise.resolve();
+export function removeBackgroundWithAI(imageBlob: Blob, engine: AIEngineId, onProgress?: (ev: EngineProgressEvent) => void, options: {allowCloud?: boolean} = {}): Promise<CutoutResult> {
+  const result = inferenceTail.then(() => runBackgroundRemoval(imageBlob, engine, onProgress, options));
+  inferenceTail = result.catch(() => undefined);
+  return result;
 }

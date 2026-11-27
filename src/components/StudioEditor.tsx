@@ -42,6 +42,8 @@ import {
   renderStudioComposition,
   STUDIO_FONTS,
 } from '../utils/canvasCompositor';
+import { saveProject } from '../utils/projectStorage';
+import { WORKSPACE_TEXT } from '../i18n/workspace';
 import { extractAlpha, restoreAlpha, appendMaskSnapshot } from '../utils/maskHistory';
 import { BeforeAfterSlider } from './BeforeAfterSlider';
 
@@ -49,6 +51,7 @@ type InspectorTab = 'background' | 'text' | 'effects' | 'brush' | 'adjust' | 'ex
 
 interface StudioEditorProps {
   cutout: CutoutResult;
+  initialState?: StudioState;
   sourceFileName: string;
   onUploadNew: (files: FileList | File[]) => void;
   onReprocess: () => void;
@@ -139,13 +142,19 @@ const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ checked, onChange, ariaLabe
 
 export const StudioEditor: React.FC<StudioEditorProps> = ({
   cutout,
+  initialState,
   sourceFileName,
   onUploadNew,
   onReprocess,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const w = WORKSPACE_TEXT[lang];
+  const [feedback, setFeedback] = useState<{message: string; error: boolean} | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const downloadingRef = useRef(false);
   const [activeTab, setActiveTab] = useState<InspectorTab>('background');
-  const [state, setState] = useState<StudioState>(() => createDefaultStudioState());
+  const [state, setState] = useState<StudioState>(() => initialState ?? createDefaultStudioState());
 
   // Editable Alpha Mask & Undo/Redo History
   const workingMaskRef = useRef<HTMLCanvasElement | null>(null);
@@ -187,6 +196,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
 
   // Reset masks when a brand new cutout arrives
   useEffect(() => {
+    setState(initialState ?? createDefaultStudioState());
+    setFeedback(null);
     workingMaskRef.current = cloneCanvas(cutout.maskCanvas);
     const snap = workingMaskRef.current
       .getContext('2d', { willReadFrequently: true })!
@@ -198,7 +209,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     setMaskVersion((v) => v + 1);
     setCompareMode(false);
     setZoom(1);
-  }, [cutout]);
+  }, [cutout, initialState]);
 
   const pushMaskHistory = useCallback(() => {
     const mask = workingMaskRef.current;
@@ -457,6 +468,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     }));
   };
 
+  useEffect(() => {
+    const url = state.background.customImageUrl;
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [state.background.customImageUrl]);
+
   const handleCustomBgUpload = (file: File) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -471,10 +487,15 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
         },
       }));
     };
+    img.onerror = () => { URL.revokeObjectURL(url); setFeedback({message: t.toasts.invalidFile, error: true}); };
     img.src = url;
   };
 
   const handleDownload = async () => {
+    if (downloadingRef.current) return;
+    downloadingRef.current = true;
+    setFeedback(null);
+    try {
     const blob = await exportStudioToBlob(cutout.originalCanvas, workingMaskRef.current!, state);
     const ext =
       state.exportFormat === 'image/png'
@@ -489,6 +510,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     a.download = `${baseName}-noorcut.${ext}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setFeedback({message: w.exportError, error: true}); }
+    finally { downloadingRef.current = false; }
   };
 
   const handleCopyClipboard = async () => {
@@ -503,7 +526,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {}
+    } catch { setFeedback({message: w.clipboardError, error: true}); }
   };
 
   const targetDims = getTargetDimensions(cutout.width, cutout.height, state.aspectPreset);
@@ -528,6 +551,18 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
 
   return (
     <section className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-5 pb-8" data-testid="studio-editor">
+      {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'mb-3 text-sm text-red-700' : 'mb-3 text-sm text-teal-800'}>{feedback.message}</p>}
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <button type="button" disabled={isSaving} onClick={async () => {
+          if (savingRef.current || !workingMaskRef.current) return;
+          savingRef.current = true; setIsSaving(true); setFeedback(null);
+          try { await saveProject(sourceFileName, cutout, workingMaskRef.current, state); setFeedback({message: w.saved, error: false}); }
+          catch { setFeedback({message: w.projectError, error: true}); }
+          finally {savingRef.current = false; setIsSaving(false);}
+        }} className="rounded-xl border border-teal-700 text-teal-800 px-4 py-2 text-xs font-bold disabled:opacity-50">{isSaving ? w.saving : w.save}</button>
+        <p className="text-xs text-slate-500">{w.storageNote}</p>
+        <p className="text-xs text-slate-500">{w.adaptive}</p>
+      </div>
       {/* Floating Studio Top Action Bar */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 bg-white rounded-2xl border border-[#E5E7EB] px-3.5 py-2.5 shadow-studio">
         <div className="flex flex-wrap items-center gap-2">

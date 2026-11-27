@@ -26,6 +26,8 @@ import {
   exportStudioToBlob,
   renderStudioComposition,
 } from '../utils/canvasCompositor';
+import { BatchControl } from '../utils/batchControl';
+import { WORKSPACE_TEXT } from '../i18n/workspace';
 import { storeCutout, restoreCutout } from '../utils/batchStorage';
 import { removeBackgroundWithAI } from '../services/aiBgEngine';
 
@@ -33,20 +35,28 @@ interface BatchStudioProps {
   items: BatchItem[];
   setItems: React.Dispatch<React.SetStateAction<BatchItem[]>>;
   engine: AIEngineId;
+  cloudAllowed: boolean;
   onAddFiles: (files: FileList | File[]) => void;
   onEditInStudio: (cutout: CutoutResult, name: string, file: File) => void;
-  onNotify: (msg: string) => void;
+  onNotify: (msg: string, type?: 'success' | 'warn') => void;
 }
 
 export const BatchStudio: React.FC<BatchStudioProps> = ({
   items,
   setItems,
   engine,
+  cloudAllowed,
   onAddFiles,
   onEditInStudio,
   onNotify,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const w = WORKSPACE_TEXT[lang];
+  const controlRef = useRef<BatchControl | null>(null);
+  const itemsRef = useRef(items); itemsRef.current = items;
+  const optionsRef = useRef({engine, cloudAllowed}); optionsRef.current = {engine, cloudAllowed};
+  const [isPaused, setIsPaused] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Global Batch Styling Settings
@@ -88,12 +98,16 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
   const startBatchQueue = async () => {
     if (queueRunningRef.current) return;
     queueRunningRef.current = true;
+    const control = new BatchControl();
+    controlRef.current = control;
+    setIsPaused(false); setIsCancelling(false);
     setIsProcessingQueue(true);
 
     try {
       const snapshot = [...items];
       for (const item of snapshot) {
-        if (item.status === 'done') continue;
+        if (!(await control.waitUntilReady())) break;
+        if (item.status === 'done' || !itemsRef.current.some(current => current.id === item.id)) continue;
 
         setItems((prev) =>
           prev.map((x) =>
@@ -102,13 +116,15 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
         );
 
         try {
-          const result = await removeBackgroundWithAI(item.file, engine, (ev) => {
+          const options = optionsRef.current;
+          const result = await removeBackgroundWithAI(item.file, options.engine, (ev) => {
             setItems((prev) =>
               prev.map((x) =>
                 x.id === item.id ? { ...x, progress: ev.percent } : x
               )
             );
-          });
+          }, {allowCloud: options.cloudAllowed});
+          if (control.cancelled) break;
 
           const previewUrl = generateThumbnailUrl(result);
           const stored = await storeCutout(result);
@@ -141,6 +157,10 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
         }
       }
     } finally {
+      setItems(prev => prev.map(item => item.status === 'processing' ? {...item, status: 'queued', progress: 0} : item));
+      if (control.cancelled) onNotify(w.cancelDone);
+      controlRef.current = null;
+      setIsPaused(false); setIsCancelling(false);
       queueRunningRef.current = false;
       setIsProcessingQueue(false);
     }
@@ -148,6 +168,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
 
   const handleDownloadSingle = async (item: BatchItem) => {
     if (!item.cutout) return;
+    try {
     const result = await restoreCutout(item);
     const st = buildGlobalStudioState();
     const blob = await exportStudioToBlob(
@@ -166,6 +187,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
     a.download = `${baseName}-noorcut.${ext}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { onNotify(w.exportError, 'warn'); }
   };
 
   const handleDownloadAllZip = async () => {
@@ -202,7 +224,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       onNotify(t.toasts.zipReady);
-    } finally {
+    } catch { onNotify(w.exportError, 'warn'); } finally {
       setIsZipping(false);
     }
   };
@@ -263,6 +285,13 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
               </button>
             )}
 
+            {isProcessingQueue && <>
+              <button type="button" disabled={isCancelling} onClick={() => {
+                if (isPaused) {controlRef.current?.resume(); setIsPaused(false);}
+                else {controlRef.current?.pause(); setIsPaused(true);}
+              }} className="rounded-xl border px-3 py-2.5 text-xs font-bold disabled:opacity-50">{isPaused ? w.resume : w.pause}</button>
+              <button type="button" disabled={isCancelling} onClick={() => {controlRef.current?.cancel(); setIsCancelling(true);}} className="rounded-xl border border-red-200 px-3 py-2.5 text-xs font-bold text-red-700 disabled:opacity-50">{w.cancel}</button>
+            </>}
             {doneCount > 0 && (
               <button
                 type="button"
@@ -300,6 +329,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
           </div>
         </div>
 
+        {(isPaused || isCancelling) && <p role="status" className="mt-3 text-xs font-semibold text-amber-800">{isCancelling ? w.cancelling : w.paused}</p>}
         {/* Global Batch Styling Bar */}
         <div className="mt-5 pt-5 border-t border-[#E5E7EB] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* Unified Background */}
@@ -491,6 +521,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
                   {item.name}
                 </div>
 
+                {item.status === 'error' && <p role="alert" className="text-xs text-red-700 break-words">{item.errorMessage}</p>}
                 {item.status === 'done' && item.cutout && (
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
@@ -500,7 +531,7 @@ export const BatchStudio: React.FC<BatchStudioProps> = ({
                           const result = await restoreCutout(item);
                           onEditInStudio(result, item.name, item.file);
                         } catch (err) {
-                          onNotify(err instanceof Error ? err.message : t.toasts.invalidFile);
+                          onNotify(err instanceof Error ? err.message : t.toasts.invalidFile, 'warn');
                         }
                       }}
                       className="py-1.5 px-2 rounded-xl border border-[#E5E7EB] hover:border-[#0D9488] text-[11px] font-bold text-[#374151] flex items-center justify-center gap-1"

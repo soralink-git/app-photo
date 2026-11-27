@@ -1,0 +1,7 @@
+const {chromium}=require('playwright-core');
+(async()=>{const browser=await chromium.launch({executablePath:process.env.BROWSER_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});try{
+const page=await browser.newPage();page.on('console',m=>{if(m.type()==='error')console.log('BROWSER',m.text().slice(0,350))});page.on('requestfailed',r=>console.log('REQUEST',r.url().slice(0,160),r.failure()?.errorText));
+await page.goto(process.env.APP_URL || 'http://127.0.0.1:3000');
+await page.evaluate(engine=>{window.testEngine=engine;},process.env.AI_ENGINE || 'rmbg');
+const result=await page.evaluate(async()=>{const {removeBackgroundWithAI}=await import('/src/services/aiBgEngine.ts');const {generateStudioSampleBlob}=await import('/src/utils/canvasCompositor.ts'); const blob=await generateStudioSampleBlob(); const result=await removeBackgroundWithAI(blob,window.testEngine || 'rmbg',ev=>{window.lastProgress=ev});const data=result.maskCanvas.getContext('2d').getImageData(0,0,result.width,result.height).data;let transparent=0,opaque=0,partial=0;for(let i=3;i<data.length;i+=4){if(data[i]<10)transparent++;else if(data[i]>245)opaque++;else partial++;}return {engine:result.engineUsed,fallback:result.fallbackReason,width:result.width,height:result.height,elapsedMs:result.elapsedMs,transparent,opaque,partial};}); if(!result.transparent || !result.opaque) throw new Error('Model produced an empty or solid mask'); console.log(JSON.stringify(result));
+}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});

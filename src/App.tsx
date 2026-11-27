@@ -7,6 +7,10 @@ import {
   AlertTriangle,
   Loader2,
 } from 'lucide-react';
+import { CloudConsent } from './components/CloudConsent';
+import { WORKSPACE_TEXT } from './i18n/workspace';
+import { loadProject } from './utils/projectStorage';
+import { StudioState } from './types/studio';
 import { BRAND_CONFIG } from './config';
 import {
   AIEngineId,
@@ -31,7 +35,13 @@ import {
 } from './utils/canvasCompositor';
 
 const MainWorkspace: React.FC = () => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const w = WORKSPACE_TEXT[lang];
+  const [cloudAllowed, setCloudAllowed] = useState(false);
+  const [showCloudConsent, setShowCloudConsent] = useState(false);
+  const [restoredState, setRestoredState] = useState<StudioState | undefined>();
+  const [isLoadingProject, setIsLoadingProject] = useState(false);
+  const processingRef = useRef(false);
 
   const [mode, setMode] = useState<AppMode>('single');
   const [engine, setEngine] = useState<AIEngineId>(BRAND_CONFIG.defaultEngine);
@@ -76,6 +86,9 @@ const MainWorkspace: React.FC = () => {
 
   const processSingleImage = useCallback(
     async (blob: Blob, fileName: string, chosenEngine: AIEngineId) => {
+      if (processingRef.current) return;
+      processingRef.current = true;
+      setRestoredState(undefined);
       setCurrentBlob(blob);
       setCurrentFileName(fileName);
       setIsFirstRun(!isLocalModelCachedInSession());
@@ -85,7 +98,7 @@ const MainWorkspace: React.FC = () => {
       try {
         const result = await removeBackgroundWithAI(blob, chosenEngine, (ev) => {
           setProgressEvent(ev);
-        });
+        }, { allowCloud: cloudAllowed });
         setCutout(result);
         if (result.fallbackFrom) {
           showToast(t.toasts.fallbackUsed, 'warn');
@@ -95,11 +108,12 @@ const MainWorkspace: React.FC = () => {
       } catch (err: any) {
         showToast(err?.message || t.toasts.invalidFile, 'warn');
       } finally {
+        processingRef.current = false;
         setIsProcessing(false);
         setProgressEvent(null);
       }
     },
-    [showToast, t.toasts]
+    [showToast, t.toasts, cloudAllowed]
   );
 
   const enqueueBatchFiles = useCallback((files: File[]) => {
@@ -169,28 +183,13 @@ const MainWorkspace: React.FC = () => {
   }, []);
 
   const handleTrySample = async () => {
-    const sampleBlob = await generateStudioSampleBlob();
-    setMode('single');
-    setCurrentBlob(sampleBlob);
-    setCurrentFileName('noorcut-sample.jpg');
-    setIsFirstRun(!isLocalModelCachedInSession());
-    setIsProcessing(true);
-    setProgressEvent({ stage: 'loading-runtime', percent: 10 });
-
+    if (processingRef.current) return;
     try {
-      // Attempt real AI engine first; if CDN is blocked in an offline test container, complete cleanly with exact sample matte
-      const result = await removeBackgroundWithAI(sampleBlob, engine, (ev) => {
-        setProgressEvent(ev);
-      });
-      setCutout(result);
-      showToast(t.toasts.cutoutDone, 'success');
-    } catch {
-      const instant = generateInstantSampleCutout();
-      setCutout(instant);
-      showToast(t.toasts.cutoutDone, 'success');
-    } finally {
-      setIsProcessing(false);
-      setProgressEvent(null);
+      const sampleBlob = await generateStudioSampleBlob();
+      setMode('single');
+      await processSingleImage(sampleBlob, 'noorcut-sample.jpg', engine);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t.toasts.invalidFile, 'warn');
     }
   };
 
@@ -220,10 +219,29 @@ const MainWorkspace: React.FC = () => {
         mode={mode}
         onModeChange={setMode}
         engine={engine}
-        onEngineChange={setEngine}
+        onEngineChange={next => {
+          if (next === 'cloud' && !cloudAllowed) setShowCloudConsent(true);
+          else setEngine(next);
+        }}
         batchCount={batchItems.length}
       />
 
+      {showCloudConsent && <CloudConsent onDismiss={() => setShowCloudConsent(false)} onAccept={() => { setCloudAllowed(true); setEngine('cloud'); setShowCloudConsent(false); }} />}
+      <div className="max-w-[1440px] w-full mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <p role="status" className={engine === 'cloud' ? 'text-xs font-semibold text-amber-800' : 'text-xs font-semibold text-teal-800'}>{engine === 'cloud' ? w.cloudActive : w.localActive}</p>
+        <button type="button" disabled={isProcessing || isLoadingProject} onClick={async () => {
+          if (processingRef.current) return;
+          processingRef.current = true;
+          setIsLoadingProject(true);
+          try {
+            const saved = await loadProject();
+            if (!saved) { showToast(w.noProject, 'warn'); return; }
+            setCurrentBlob(saved.original); setCurrentFileName(saved.name);
+            setRestoredState(saved.state); setCutout(saved.cutout); setMode('single');
+          } catch { showToast(w.projectError, 'warn'); }
+          finally { processingRef.current = false; setIsLoadingProject(false); }
+        }} className="rounded-xl border px-3 py-2 text-xs font-bold disabled:opacity-50">{isLoadingProject ? w.loading : w.load}</button>
+      </div>
       {/* Floating Toast Notification */}
       {toast && (
         <div className="fixed bottom-5 end-5 z-50 max-w-sm rounded-2xl bg-[#111827] text-white px-4 py-3 shadow-floating flex items-center gap-2.5 text-xs font-bold">
@@ -245,14 +263,16 @@ const MainWorkspace: React.FC = () => {
             items={batchItems}
             setItems={setBatchItems}
             engine={engine}
+            cloudAllowed={cloudAllowed}
             onAddFiles={handleIncomingFiles}
             onEditInStudio={(selectedCutout, name, file) => {
+              setRestoredState(undefined);
               setCurrentBlob(file);
               setCutout(selectedCutout);
               setCurrentFileName(name);
               setMode('single');
             }}
-            onNotify={(msg) => showToast(msg, 'success')}
+            onNotify={(msg, type = 'success') => showToast(msg, type)}
           />
         </div>
         {mode === 'batch' ? null : isProcessing ? (
@@ -293,6 +313,7 @@ const MainWorkspace: React.FC = () => {
           /* Single Studio Multi-Layer Editor */
           <StudioEditor
             cutout={cutout}
+            initialState={restoredState}
             sourceFileName={currentFileName}
             onUploadNew={handleIncomingFiles}
             onReprocess={() => {
@@ -317,7 +338,7 @@ const MainWorkspace: React.FC = () => {
                 {t.hero.title}
               </h1>
               <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed max-w-2xl mx-auto">
-                {t.hero.subtitle}
+                {engine === 'cloud' ? w.cloudActive : t.hero.subtitle}
               </p>
             </div>
 
@@ -395,7 +416,7 @@ const MainWorkspace: React.FC = () => {
         <AdBannerSlot slotId={BRAND_CONFIG.monetization.slots.bottomBanner} position="bottom" />
 
         {/* Multilingual SEO Landing, How-To & FAQ Sections */}
-        <LandingSections />
+        <LandingSections cloudMode={engine === 'cloud'} />
       </main>
     </div>
   );

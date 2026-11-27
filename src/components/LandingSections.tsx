@@ -11,13 +11,14 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { useI18n } from '../i18n/LanguageContext';
+import { WORKSPACE_TEXT } from '../i18n/workspace';
 import { BrandLogo } from './BrandLogo';
 
-export const LandingSections: React.FC = () => {
-  const { t } = useI18n();
+export const LandingSections: React.FC<{ cloudMode?: boolean }> = ({ cloudMode = false }) => {
+  const { t, lang } = useI18n();
 
   const TRUST_ITEMS = [
-    { icon: <ShieldCheck className="w-4 h-4 text-[#0D9488]" />, text: t.landing.trustBadges.private },
+    { icon: <ShieldCheck className="w-4 h-4 text-[#0D9488]" />, text: cloudMode ? WORKSPACE_TEXT[lang].cloudActive : WORKSPACE_TEXT[lang].localActive },
     { icon: <Sparkles className="w-4 h-4 text-[#0D9488]" />, text: t.landing.trustBadges.free },
     { icon: <Maximize2 className="w-4 h-4 text-[#0D9488]" />, text: t.landing.trustBadges.hd },
     { icon: <FolderArchive className="w-4 h-4 text-[#0D9488]" />, text: t.landing.trustBadges.bulk },
