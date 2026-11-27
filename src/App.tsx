@@ -91,7 +91,7 @@ const MainWorkspace: React.FC = () => {
       setRestoredState(undefined);
       setCurrentBlob(blob);
       setCurrentFileName(fileName);
-      setIsFirstRun(!isLocalModelCachedInSession());
+      setIsFirstRun(!isLocalModelCachedInSession(chosenEngine));
       setIsProcessing(true);
       setProgressEvent({ stage: 'loading-runtime', percent: 5 });
 

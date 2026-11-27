@@ -28,3 +28,11 @@ Browser integration checks can simulate the AI runtime to test queue controls, p
 ## Browser and real-model checks
 
 With the dev server running, use `npm run test:browser` for simulated integration checks and `npm run test:ai` for a real local inference on the generated cup example. The real check verifies that the mask contains both foreground and background; it does not certify edge quality on real-world photos. Set `AI_ENGINE=imgly` to check the second local engine. Both need external model downloads. Set `BROWSER_PATH` to an installed Chrome/Chromium executable outside the default Windows location, and optionally `APP_URL` to a running dev server. The browser tests use an isolated temporary browser profile.
+
+## Default local engine: BiRefNet Lite
+
+BiRefNet Lite is now selected by default, using the MIT-licensed `studioludens/birefnet-lite-512` ONNX conversion. Its internal analysis runs at 512×512; masks are resized to the working photo dimensions, so exports retain the device-adapted output size. This is not native 4K model inference. The original 1024×1024 ONNX conversion exceeded browser memory in testing.
+
+First use downloads the roughly 183 MB fp32 model; subsequent model loads use the browser cache when available. Photos stay local. If BiRefNet fails, the app reports the fallback and uses the existing local IMG.LY engine. RMBG remains selectable for comparison. The inactive Transformers model is disposed before switching to the other one. Model attribution is in `THIRD_PARTY_NOTICES.md`.
+
+`npm run test:ai` checks BiRefNet by default and reports sample mask IoU against the generated example’s reference mask. Set `AI_ENGINE=rmbg` for comparison. To test a real local photo, set `AI_IMAGE_PATH` to its path; no IoU is calculated without a reference annotation. These checks do not prove superiority across all photos.

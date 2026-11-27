@@ -7,7 +7,7 @@ const assert=require('node:assert/strict');
  await page.addInitScript(()=>localStorage.setItem('noorcut_lang_v1','en'));
  await page.route('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.3',route=>route.fulfill({contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'},body:`
  export const env={backends:{onnx:{wasm:{}}}};
- export const AutoModel={from_pretrained:async()=>async()=>{await new Promise(r=>setTimeout(r,400));return {output:[{mul:()=>({to:()=>({})})}]}}};
+ export const AutoModel={from_pretrained:async(id)=>{const model=async()=>{await new Promise(r=>setTimeout(r,400));if(window.failBiRefNet && id.toLowerCase().includes('birefnet')) throw new Error('Simulated model failure');return id.toLowerCase().includes('birefnet') ? {logits:{dims:[1,1,2,2],data:new Float32Array([10,10,10,10])}} : {output:[{mul:()=>({to:()=>({})})}]};};model.dispose=async()=>{};return model;}};
  export const AutoProcessor={from_pretrained:async()=>async()=>({pixel_values:{}})};
  export const RawImage={fromURL:async url=>{const im=new Image();im.src=url;await im.decode();const c=document.createElement('canvas');c.width=im.width;c.height=im.height;const ctx=c.getContext('2d');ctx.drawImage(im,0,0);window.aiInputs??=[];window.aiInputs.push([...ctx.getImageData(0,0,1,1).data]);return {};},fromTensor:()=>({resize:async(w,h)=>({data:new Uint8Array(w*h).fill(255),channels:1})})};` }));
  await page.goto(process.env.APP_URL || 'http://127.0.0.1:3000');
@@ -34,17 +34,17 @@ const assert=require('node:assert/strict');
  // Cloud requests cannot begin without permission, including direct service calls.
  const denied = await page.evaluate(async()=>{try{await (await import('/src/services/aiBgEngine.ts')).removeBackgroundWithAI(new Blob([]),'cloud');return false;}catch(e){return /permission/.test(e.message);}});
  assert.equal(denied,true);
- await page.getByRole('button',{name:'RMBG-1.4 Local AI',exact:true}).click();
+ await page.getByRole('button',{name:'BiRefNet Lite Local',exact:true}).click();
  await page.getByRole('button',{name:'ZeroGPU Cloud Ultra',exact:false}).click();
  await page.getByRole('dialog').waitFor();
  await page.getByRole('button',{name:'Keep processing locally'}).click();
  assert.equal(await page.getByRole('dialog').count(),0);
- await page.getByRole('button',{name:'RMBG-1.4 Local AI',exact:true}).click();
+ await page.getByRole('button',{name:'BiRefNet Lite Local',exact:true}).click();
  await page.getByRole('button',{name:'ZeroGPU Cloud Ultra',exact:false}).click();
  await page.getByRole('button',{name:'Allow uploads for this session'}).click();
  await page.getByText('Cloud mode: photos are sent to Hugging Face.',{exact:true}).first().waitFor();
  await page.getByRole('button',{name:'ZeroGPU Cloud Ultra',exact:true}).click();
- await page.getByRole('button',{name:'RMBG-1.4 Local AI',exact:false}).last().click();
+ await page.getByRole('button',{name:'BiRefNet Lite Local',exact:false}).last().click();
 
  // Export failures are visible instead of silently failing.
  await page.evaluate(()=>{window.originalToBlob=HTMLCanvasElement.prototype.toBlob;HTMLCanvasElement.prototype.toBlob=function(cb){cb(null);};});
@@ -89,6 +89,9 @@ const assert=require('node:assert/strict');
  await page.waitForFunction(()=>window.aiInputs?.length===4);
  await page.waitForTimeout(450);
  assert.equal(await page.getByRole('button',{name:'Open in Studio'}).count(),3);
+ await page.route('https://esm.sh/@imgly/background-removal@1.5.5',route=>route.fulfill({contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'},body:'export async function removeBackground(blob){return blob;}'}));
+ const fallback=await page.evaluate(async bytes=>{window.failBiRefNet=true; const service=await import('/src/services/aiBgEngine.ts');const result=await service.removeBackgroundWithAI(new Blob([new Uint8Array(bytes)],{type:'image/png'}),'birefnet');window.failBiRefNet=false;return {engine:result.engineUsed,from:result.fallbackFrom};},files[0]);
+ assert.deepEqual(fallback,{engine:'imgly',from:'birefnet'});
  assert.deepEqual(errors,[]);
  console.log('PASS: import/export, correct reprocessing, persistent queue, cloud permission, export errors, project reload with text/custom background/edited mask, pause/resume/cancel.');
  }finally{await browser.close();}

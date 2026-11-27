@@ -23,6 +23,7 @@ interface HeaderProps {
 }
 
 const ENGINE_LIST: { id: AIEngineId; icon: React.ReactNode }[] = [
+  { id: 'birefnet', icon: <Sparkles className="w-4 h-4 text-[#0D9488]" /> },
   { id: 'rmbg', icon: <Sparkles className="w-4 h-4 text-[#0D9488]" /> },
   { id: 'imgly', icon: <Cpu className="w-4 h-4 text-[#1E293B]" /> },
   { id: 'cloud', icon: <Cloud className="w-4 h-4 text-[#0284C7]" /> },

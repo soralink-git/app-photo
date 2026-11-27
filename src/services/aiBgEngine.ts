@@ -1,3 +1,4 @@
+import { logitsToMaskPixels } from '../utils/alphaMask';
 import { currentImageDimensionLimit } from '../utils/deviceLimits';
 import { AIEngineId, CutoutResult, EngineProgressEvent } from '../types/studio';
 
@@ -6,6 +7,8 @@ const importModule = new Function('url', 'return import(url)') as (url: string) 
 
 // Module singletons cached in memory across cutouts
 let transformersLib: any = null;
+let birefnetModel: any = null;
+let birefnetProcessor: any = null;
 let rmbgModel: any = null;
 let rmbgProcessor: any = null;
 let rmbgModelIdLoaded: string | null = null;
@@ -75,19 +78,7 @@ async function extractAlphaMaskFromPngBlob(
   return maskCanvas;
 }
 
-/** Verify if WebGPU adapter is genuinely usable (otherwise stay strictly on safe WASM) */
-async function detectSafeDevice(): Promise<'wasm'> {
-  return 'wasm';
-}
-
-/**
- * ENGINE 1: Smart Local Browser AI — RMBG-1.4 (fallback to q8 / Xenova/modnet) via Transformers.js v3
- */
-async function runEngineRMBG(
-  imageBlob: Blob,
-  originalCanvas: HTMLCanvasElement,
-  onProgress?: (ev: EngineProgressEvent) => void
-): Promise<HTMLCanvasElement> {
+async function loadTransformers(onProgress?: (ev: EngineProgressEvent) => void): Promise<any> {
   if (!transformersLib) {
     onProgress?.({ stage: 'loading-runtime', percent: 5 });
     transformersLib = await importModule(TRANSFORMERS_CDN);
@@ -103,6 +94,70 @@ async function runEngineRMBG(
           : 1;
     }
   }
+
+  return transformersLib;
+}
+
+/** Verify if WebGPU adapter is genuinely usable (otherwise stay strictly on safe WASM) */
+async function detectSafeDevice(): Promise<'wasm'> {
+  return 'wasm';
+}
+
+/** Local BiRefNet Lite ONNX, using its published ImageNet preprocessing and logit output. */
+async function runEngineBiRefNet(imageBlob: Blob, originalCanvas: HTMLCanvasElement, onProgress?: (ev: EngineProgressEvent) => void): Promise<HTMLCanvasElement> {
+  const { AutoModel, AutoProcessor, RawImage } = await loadTransformers(onProgress);
+  // Release the alternate Transformers model before loading another large model.
+  if (rmbgModel) { await rmbgModel.dispose?.(); rmbgModel = null; rmbgProcessor = null; rmbgModelIdLoaded = null; }
+  if (!birefnetModel || !birefnetProcessor) {
+    const modelId = 'studioludens/birefnet-lite-512';
+    let model: any = null;
+    try {
+      model = await AutoModel.from_pretrained(modelId, {
+        device: 'wasm', dtype: 'fp32',
+        progress_callback: (info: any) => {
+          if (info?.status === 'progress' && typeof info.progress === 'number') {
+            onProgress?.({ stage: 'downloading-model', percent: Math.min(90, Math.max(8, Math.round(info.progress * 0.82) + 8)),
+              loadedMB: typeof info.loaded === 'number' ? +(info.loaded / 1048576).toFixed(1) : undefined,
+              totalMB: typeof info.total === 'number' ? +(info.total / 1048576).toFixed(1) : undefined, detail: info.file });
+          }
+        },
+      });
+      const processor = await AutoProcessor.from_pretrained(modelId);
+      birefnetModel = model; birefnetProcessor = processor;
+    } catch (err) { await model?.dispose?.(); throw err; }
+  }
+  onProgress?.({stage: 'processing', percent: 94});
+  const url = URL.createObjectURL(imageBlob);
+  try {
+    const image = await RawImage.fromURL(url);
+    const { pixel_values } = await birefnetProcessor(image);
+    const outputs = await birefnetModel({ input_image: pixel_values });
+    const output_image = outputs.logits ?? outputs.output_image;
+    const dims = output_image?.dims;
+    const width = dims?.[dims.length - 1]; const height = dims?.[dims.length - 2];
+    if (!width || !height || output_image.data.length !== width * height) throw new Error('Invalid BiRefNet mask dimensions');
+    const smallMask = document.createElement('canvas'); smallMask.width = width; smallMask.height = height;
+    smallMask.getContext('2d')!.putImageData(new ImageData(logitsToMaskPixels(output_image.data), width, height), 0, 0);
+    const mask = document.createElement('canvas'); mask.width = originalCanvas.width; mask.height = originalCanvas.height;
+    mask.getContext('2d')!.drawImage(smallMask, 0, 0, mask.width, mask.height);
+    onProgress?.({stage: 'processing', percent: 100});
+    return mask;
+  } catch (err) {
+    await birefnetModel?.dispose?.(); birefnetModel = null; birefnetProcessor = null;
+    throw err;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/**
+ * ENGINE 1: Smart Local Browser AI — RMBG-1.4 (fallback to q8 / Xenova/modnet) via Transformers.js v3
+ */
+async function runEngineRMBG(
+  imageBlob: Blob,
+  originalCanvas: HTMLCanvasElement,
+  onProgress?: (ev: EngineProgressEvent) => void
+): Promise<HTMLCanvasElement> {
+  await loadTransformers(onProgress);
+  if (birefnetModel) { await birefnetModel.dispose?.(); birefnetModel = null; birefnetProcessor = null; }
 
   const { AutoModel, AutoProcessor, RawImage } = transformersLib;
   const device = await detectSafeDevice();
@@ -375,7 +430,9 @@ async function runBackgroundRemoval(
   let fallbackReason: string | undefined;
 
   try {
-    if (preferredEngine === 'rmbg') {
+    if (preferredEngine === 'birefnet') {
+      maskCanvas = await runEngineBiRefNet(modelBlob, originalCanvas, onProgress);
+    } else if (preferredEngine === 'rmbg') {
       maskCanvas = await runEngineRMBG(modelBlob, originalCanvas, onProgress);
     } else if (preferredEngine === 'imgly') {
       maskCanvas = await runEngineImgly(modelBlob, originalCanvas, onProgress);
@@ -391,7 +448,10 @@ async function runBackgroundRemoval(
       detail: fallbackReason,
     });
 
-    if (preferredEngine !== 'rmbg') {
+    if (preferredEngine === 'birefnet') {
+      engineUsed = 'imgly';
+      maskCanvas = await runEngineImgly(modelBlob, originalCanvas, onProgress);
+    } else if (preferredEngine !== 'rmbg') {
       engineUsed = 'rmbg';
       maskCanvas = await runEngineRMBG(modelBlob, originalCanvas, onProgress);
     } else {
@@ -412,7 +472,9 @@ async function runBackgroundRemoval(
   };
 }
 
-export function isLocalModelCachedInSession(): boolean {
+export function isLocalModelCachedInSession(engine: AIEngineId = 'birefnet'): boolean {
+  if (engine === 'birefnet') return Boolean(birefnetModel && birefnetProcessor);
+  if (engine === 'imgly') return Boolean(imglyLib);
   return Boolean(rmbgModel && rmbgProcessor && rmbgModelIdLoaded);
 }
 

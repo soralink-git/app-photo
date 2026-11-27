@@ -1,6 +1,6 @@
 export type LanguageCode = 'ar' | 'en' | 'pt' | 'fr';
 
-export type AIEngineId = 'rmbg' | 'imgly' | 'cloud';
+export type AIEngineId = 'birefnet' | 'rmbg' | 'imgly' | 'cloud';
 
 export type AppMode = 'single' | 'batch';
 

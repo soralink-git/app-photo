@@ -11,6 +11,7 @@ export interface TranslationDictionary {
     privacyBadge: string;
   };
   engines: {
+    birefnet: { name: string; badge: string; desc: string };
     rmbg: { name: string; badge: string; desc: string };
     imgly: { name: string; badge: string; desc: string };
     cloud: { name: string; badge: string; desc: string };
@@ -201,9 +202,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
       privacyBadge: 'يعمل 100% داخل متصفحك بخصوصية تامة',
     },
     engines: {
+      birefnet: { name: "BiRefNet Lite محلي", badge: "موصى به", desc: "مجاني ومحلي بترخيص MIT. يتم تنزيل النموذج مرة واحدة وتبقى الصور على جهازك." },
       rmbg: {
         name: 'RMBG-1.4 محلي ذكي',
-        badge: 'موصى به',
+        badge: 'بديل',
         desc: 'دقة فائقة للشعر والتفاصيل عبر Transformers.js محلياً ومجاناً للأبد',
       },
       imgly: {
@@ -450,9 +452,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
       privacyBadge: '100% On-Device Private AI',
     },
     engines: {
+      birefnet: { name: "BiRefNet Lite Local", badge: "Recommended", desc: "Free, local matting with MIT-licensed weights. The model downloads on first use; photos stay on your device." },
       rmbg: {
         name: 'RMBG-1.4 Local AI',
-        badge: 'Recommended',
+        badge: 'Alternative',
         desc: 'Studio-grade hair & edge matting via Transformers.js locally in-browser',
       },
       imgly: {
@@ -699,9 +702,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
       privacyBadge: 'IA 100% Local e Privada no Navegador',
     },
     engines: {
+      birefnet: { name: "BiRefNet Lite Local", badge: "Recomendado", desc: "Recorte local gratuito com modelo MIT. O modelo é baixado no primeiro uso; as fotos ficam no dispositivo." },
       rmbg: {
         name: 'RMBG-1.4 IA Local',
-        badge: 'Recomendado',
+        badge: 'Alternativa',
         desc: 'Recorte ultra preciso de cabelos e bordas via Transformers.js no navegador',
       },
       imgly: {
@@ -948,9 +952,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
       privacyBadge: 'IA 100 % Locale et Confidentielle',
     },
     engines: {
+      birefnet: { name: "BiRefNet Lite Local", badge: "Recommandé", desc: "Détourage local gratuit, modèle sous licence MIT. Téléchargement au premier usage ; les photos restent sur l’appareil." },
       rmbg: {
         name: 'RMBG-1.4 IA Locale',
-        badge: 'Recommandé',
+        badge: 'Alternative',
         desc: 'Détourage haute précision des cheveux via Transformers.js dans votre navigateur',
       },
       imgly: {

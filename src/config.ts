@@ -15,7 +15,7 @@ export const BRAND_CONFIG = {
     surface: '#FFFFFF',
   },
   defaultLanguage: 'ar' as const,
-  defaultEngine: 'rmbg' as AIEngineId,
+  defaultEngine: 'birefnet' as AIEngineId,
   maxBatchFiles: 60,
   monetization: {
     enabled: true,
